@@ -2,40 +2,36 @@ import asyncio
 import json
 import os
 import random
-import re
 import shutil
 import time
-from email.parser import BytesParser
-from email.policy import default as email_default_policy
+import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx
+import websockets
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-ROOT = Path("/content/yue2.cpp")
-BUILD = ROOT / "build"
-MODELS = ROOT / "models"
-ADAPTERS_DIR = ROOT / "adapters"
-OUT_DIR = Path("/content/outputs")
-TMP_DIR = Path("/content/yue2_webui/tmp")
+COMFY_DIR = Path("/content/ComfyUI")
+COMFY_INPUT = COMFY_DIR / "input"
+COMFY_OUTPUT = COMFY_DIR / "output" / "audio"
+COMFY_URL = os.environ.get("COMFY_URL", "http://127.0.0.1:8188")
+COMFY_WS = os.environ.get("COMFY_WS", "ws://127.0.0.1:8188/ws")
 UI_DIR = Path("/content/yue2_webui")
 
-for d in (OUT_DIR, TMP_DIR, ADAPTERS_DIR):
+CKPT_NAME = os.environ.get("YUE2_CKPT", "yue2_3b_fp16.safetensors")
+ENCODER_NAME = os.environ.get("YUE2_ENCODER", "sheetsage2_bf16.safetensors")
+
+for d in (COMFY_INPUT, COMFY_OUTPUT, UI_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-YUE_SERVER_URL = os.environ.get("YUE_SERVER_URL", "http://127.0.0.1:8087")
-BACKBONE_GGUF = MODELS / "YuE2-3B-Q8_0.gguf"
-TRANSCRIBER_GGUF = MODELS / "SheetSage2-Q8_0.gguf"
-TOKENIZER_GGUF = MODELS / "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf"
+app = FastAPI(title="YuE2 Studio (ComfyUI + FastAPI)")
+app.mount("/audio", StaticFiles(directory=str(COMFY_OUTPUT)), name="audio")
 
-app = FastAPI(title="YuE2-Q8_0 Studio (FastAPI)")
-app.mount("/outputs", StaticFiles(directory=str(OUT_DIR)), name="outputs")
-
-HISTORY_FILE = OUT_DIR / "history.json"
-JOB_CACHE: Dict[str, Dict[str, Any]] = {}
+HISTORY_FILE = COMFY_OUTPUT / "history.json"
+JOBS: Dict[str, Dict[str, Any]] = {}
 
 
 def load_history() -> List[Dict[str, Any]]:
@@ -51,28 +47,260 @@ def save_history(items: List[Dict[str, Any]]) -> None:
     HISTORY_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def parse_multipart_mixed(content_type: str, body: bytes) -> List[Dict[str, Any]]:
-    # Tach cac cap (JSON replay request, audio bytes) tu response multipart/mixed cua yue-server
-    raw = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
-    msg = BytesParser(policy=email_default_policy).parsebytes(raw)
-    tracks: List[Dict[str, Any]] = []
-    if not msg.is_multipart():
-        return tracks
+def build_workflow(
+    *,
+    style: str,
+    lyrics: str,
+    mode: str,
+    max_duration: int,
+    seed: int,
+    steps: int,
+    sampler_name: str,
+    scheduler: str,
+    temperature: float,
+    cfg_scale: float,
+    audio_format: str,
+    filename_prefix: str,
+    abc_text: str = "",
+    reference_filename: Optional[str] = None,
+) -> Dict[str, Any]:
+    # Tao workflow ComfyUI tuy theo che do: Cover (SheetSage2), ABC thu cong, hoac Text-to-Music
+    wf: Dict[str, Any] = {
+        "33:15": {
+            "inputs": {"ckpt_name": CKPT_NAME},
+            "class_type": "CheckpointLoaderSimple",
+        },
+        "33:34": {
+            "inputs": {"seed": seed},
+            "class_type": "SeedNode",
+        },
+        "33:18": {
+            "inputs": {"conditioning": ["33:25", 0]},
+            "class_type": "ConditioningZeroOut",
+        },
+        "33:5": {
+            "inputs": {"seconds": ["33:25", 1], "batch_size": 1},
+            "class_type": "EmptyYuE2LatentAudio",
+        },
+        "33:8": {
+            "inputs": {
+                "seed": ["33:34", 0],
+                "steps": steps,
+                "cfg": 1.0,
+                "sampler_name": sampler_name,
+                "scheduler": scheduler,
+                "denoise": 1.0,
+                "model": ["33:15", 0],
+                "positive": ["33:25", 0],
+                "negative": ["33:18", 0],
+                "latent_image": ["33:5", 0],
+            },
+            "class_type": "KSampler",
+        },
+        "33:9": {
+            "inputs": {"samples": ["33:8", 0], "vae": ["33:15", 2]},
+            "class_type": "VAEDecodeAudio",
+        },
+        "10": {
+            "inputs": {
+                "filename_prefix": filename_prefix,
+                "format": audio_format,
+                "format.quality": "320k",
+                "audio": ["33:9", 0],
+            },
+            "class_type": "SaveAudioAdvanced",
+        },
+    }
 
-    current_meta: Dict[str, Any] = {}
-    for part in msg.iter_parts():
-        ctype = part.get_content_type()
-        payload = part.get_payload(decode=True) or b""
-        if "json" in ctype:
-            try:
-                current_meta = json.loads(payload.decode("utf-8", errors="replace"))
-            except Exception:
-                current_meta = {}
-        elif ctype.startswith("audio/") or "octet-stream" in ctype:
-            ext = "wav" if "wav" in ctype else "mp3"
-            tracks.append({"meta": current_meta, "audio": payload, "ext": ext, "ctype": ctype})
-            current_meta = {}
-    return tracks
+    if reference_filename:
+        # Cover Mode: LoadAudio -> SheetSage2AudioToABC -> PreviewAny -> YuE2GenerateMusic
+        effective_mode = mode if mode in {"full", "melody"} else "melody"
+        wf["45"] = {
+            "inputs": {"audio": reference_filename},
+            "class_type": "LoadAudio",
+        }
+        wf["33:43"] = {
+            "inputs": {"audio_encoder_name": ENCODER_NAME},
+            "class_type": "AudioEncoderLoader",
+        }
+        wf["33:41"] = {
+            "inputs": {
+                "mode": effective_mode,
+                "audio_encoder": ["33:43", 0],
+                "audio": ["45", 0],
+            },
+            "class_type": "SheetSage2AudioToABC",
+        }
+        wf["33:44"] = {
+            "inputs": {"source": ["33:41", 0]},
+            "class_type": "PreviewAny",
+        }
+        abc_input: Any = ["33:44", 0]
+    else:
+        # Text-to-Music hoac ABC thu cong
+        effective_mode = mode if mode in {"full", "melody", "off"} else "off"
+        abc_input = abc_text.strip()
+        if not abc_input:
+            effective_mode = "off"
+
+    wf["33:25"] = {
+        "inputs": {
+            "style": style,
+            "lyrics": lyrics,
+            "abc": abc_input,
+            "seed": ["33:34", 0],
+            "mode": effective_mode,
+            "max_duration": max_duration,
+            "temperature": temperature,
+            "top_p": 0.95,
+            "top_k": 100,
+            "repetition_penalty": 1.2,
+            "cfg_scale": cfg_scale,
+            "clip": ["33:15", 1],
+        },
+        "class_type": "YuE2GenerateMusic",
+    }
+    return wf
+
+
+NODE_LABELS = {
+    "45": "LoadAudio (Đọc file nhạc gốc)",
+    "33:43": "AudioEncoderLoader (Nạp SheetSage2)",
+    "33:41": "SheetSage2AudioToABC (Trích xuất giai điệu ABC)",
+    "33:44": "PreviewAny (Hoàn tất ABC, giải phóng SheetSage2)",
+    "33:15": "CheckpointLoaderSimple (Nạp YuE2 FP16)",
+    "33:25": "YuE2GenerateMusic (Tạo semantic conditioning)",
+    "33:5": "EmptyYuE2LatentAudio (Cấp phát latent)",
+    "33:8": "KSampler (Flow matching)",
+    "33:9": "VAEDecodeAudio (Giải mã audio 48 kHz)",
+    "10": "SaveAudioAdvanced (Xuất file nhạc)",
+}
+
+
+async def run_comfy_job(job_id: str, workflow: Dict[str, Any], meta: Dict[str, Any]) -> None:
+    job = JOBS[job_id]
+    client_id = str(uuid.uuid4())
+    started = time.time()
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(
+                f"{COMFY_URL}/prompt",
+                json={"prompt": workflow, "client_id": client_id},
+            )
+            if resp.status_code >= 400:
+                job["status"] = "error"
+                job["error"] = resp.text
+                return
+            prompt_id = resp.json()["prompt_id"]
+            job["prompt_id"] = prompt_id
+
+        job["logs"].append(f"[{time.strftime('%H:%M:%S')}] Đã gửi task {prompt_id} (seed={meta['seed']})")
+
+        async with websockets.connect(f"{COMFY_WS}?clientId={client_id}", max_size=None) as ws:
+            while True:
+                raw = await ws.recv()
+                if not isinstance(raw, str):
+                    continue
+                ev = json.loads(raw)
+                etype = ev.get("type")
+                edata = ev.get("data", {})
+
+                if etype == "execution_error" and edata.get("prompt_id") == prompt_id:
+                    msg = edata.get("exception_message", "Unknown ComfyUI error")
+                    job["status"] = "error"
+                    job["error"] = msg
+                    job["logs"].append(f"❌ Lỗi tại node {edata.get('node_id')}: {msg}")
+                    return
+
+                if etype == "progress" and edata.get("prompt_id") == prompt_id:
+                    val = edata.get("value", 0)
+                    mx = max(1, edata.get("max", 1))
+                    job["step_progress"] = f"{val}/{mx}"
+                    job["progress"] = round(val / mx * 100)
+
+                if etype == "executing" and edata.get("prompt_id") == prompt_id:
+                    node_id = edata.get("node")
+                    if node_id is None:
+                        break
+                    label = NODE_LABELS.get(str(node_id), f"Node {node_id}")
+                    job["stage"] = label
+                    job["logs"].append(f"▶️ [{time.strftime('%H:%M:%S')}] {label}")
+
+                    # Giai phong SheetSage2 khoi RAM/VRAM ngay sau khi trich xuat xong ABC
+                    if str(node_id) == "33:44":
+                        try:
+                            async with httpx.AsyncClient(timeout=15.0) as c2:
+                                await c2.post(f"{COMFY_URL}/free", json={"unload_models": True, "free_memory": True})
+                            job["logs"].append("🧹 Đã giải phóng bộ nhớ SheetSage2")
+                        except Exception:
+                            pass
+
+        # Lay thong tin file output + ABC score tu /history/{prompt_id}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            hresp = await client.get(f"{COMFY_URL}/history/{prompt_id}")
+            hdata = hresp.json().get(prompt_id, {})
+
+        outputs = hdata.get("outputs", {})
+        saved_files: List[Dict[str, Any]] = []
+        abc_out = meta.get("abc", "")
+
+        # Lay ABC tu node PreviewAny (33:44) neu co
+        p_out = outputs.get("33:44", {})
+        if "text" in p_out and p_out["text"]:
+            abc_out = p_out["text"][0] if isinstance(p_out["text"], list) else str(p_out["text"])
+
+        audio_out = outputs.get("10", {}).get("audio", [])
+        for a in audio_out:
+            fname = a.get("filename", "")
+            sub = a.get("subfolder", "")
+            src = (COMFY_DIR / "output" / sub / fname) if sub else (COMFY_OUTPUT / fname)
+            dst = COMFY_OUTPUT / fname
+            if src.exists() and src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
+            if dst.exists():
+                saved_files.append({"filename": fname, "url": f"/audio/{fname}"})
+
+        if not saved_files:
+            # Fallback tim theo filename_prefix
+            prefix = meta["filename_prefix"].split("/")[-1]
+            for f in sorted(COMFY_OUTPUT.glob(f"{prefix}*"), key=lambda p: p.stat().st_mtime, reverse=True):
+                saved_files.append({"filename": f.name, "url": f"/audio/{f.name}"})
+
+        elapsed = round(time.time() - started, 1)
+        history = load_history()
+        tracks = []
+        for idx, sf_item in enumerate(saved_files):
+            item = {
+                "id": f"{int(time.time() * 1000)}_{idx}",
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "filename": sf_item["filename"],
+                "url": sf_item["url"],
+                "style": meta["style"],
+                "lyrics": meta["lyrics"],
+                "mode": meta["mode"],
+                "seed": meta["seed"],
+                "abc": abc_out,
+                "reference": meta.get("reference") or "",
+                "elapsed": elapsed,
+            }
+            history.insert(0, item)
+            tracks.append(item)
+
+        save_history(history[:100])
+        job["status"] = "done"
+        job["tracks"] = tracks
+        job["abc"] = abc_out
+        job["elapsed"] = elapsed
+        job["logs"].append(f"✅ Hoàn tất trong {elapsed}s!")
+
+    except asyncio.CancelledError:
+        job["status"] = "cancelled"
+        job["logs"].append("⏹ Đã hủy job.")
+    except Exception as e:
+        job["status"] = "error"
+        job["error"] = str(e)
+        job["logs"].append(f"❌ Ngoại lệ: {e}")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -83,30 +311,113 @@ async def index():
 @app.get("/api/health")
 async def health():
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{YUE_SERVER_URL}/health")
-            props = await client.get(f"{YUE_SERVER_URL}/props")
-        return {
-            "status": "ok",
-            "yue_server": r.json() if r.status_code == 200 else {"status": "error"},
-            "props": props.json() if props.status_code == 200 else {},
-        }
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            r = await client.get(f"{COMFY_URL}/system_stats")
+        if r.status_code == 200:
+            return {"status": "ok", "comfy": r.json()}
+        return JSONResponse(status_code=503, content={"status": "error"})
     except Exception as e:
         return JSONResponse(status_code=503, content={"status": "offline", "error": str(e)})
 
 
-@app.get("/api/adapters")
-async def list_adapters():
-    items = []
-    if ADAPTERS_DIR.exists():
-        for p in sorted(ADAPTERS_DIR.iterdir()):
-            if p.name.startswith("."):
-                continue
-            if p.is_file() and p.suffix in {".safetensors", ".gguf", ".pt", ".bin"}:
-                items.append(p.name)
-            elif p.is_dir() and (p / "adapter_config.json").exists():
-                items.append(p.name)
-    return {"adapters": items}
+@app.post("/api/free")
+async def free_memory():
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            await client.post(f"{COMFY_URL}/free", json={"unload_models": True, "free_memory": True})
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.post("/api/upload")
+async def upload_reference(file: UploadFile = File(...)):
+    ext = Path(file.filename or "ref.mp3").suffix or ".mp3"
+    safe_name = f"ref_{int(time.time() * 1000)}{ext}"
+    dst = COMFY_INPUT / safe_name
+    with dst.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"filename": safe_name, "original": file.filename}
+
+
+@app.post("/api/generate")
+async def generate(
+    style: str = Form(...),
+    lyrics: str = Form(...),
+    mode: str = Form("melody"),
+    max_duration: int = Form(120),
+    seed: int = Form(-1),
+    steps: int = Form(20),
+    sampler_name: str = Form("euler"),
+    scheduler: str = Form("simple"),
+    temperature: float = Form(1.0),
+    cfg_scale: float = Form(1.0),
+    audio_format: str = Form("mp3"),
+    abc_text: str = Form(""),
+    reference_filename: str = Form(""),
+):
+    if not style.strip() or not lyrics.strip():
+        raise HTTPException(status_code=400, detail="Vui lòng nhập đủ Style và Lyrics.")
+
+    active_seed = random.randint(1, 2**31 - 1) if seed is None or int(seed) < 0 else int(seed)
+    prefix = f"audio/yue2_{int(time.time())}_{active_seed}"
+
+    wf = build_workflow(
+        style=style.strip(),
+        lyrics=lyrics.strip(),
+        mode=mode.strip(),
+        max_duration=int(max_duration),
+        seed=active_seed,
+        steps=int(steps),
+        sampler_name=sampler_name.strip(),
+        scheduler=scheduler.strip(),
+        temperature=float(temperature),
+        cfg_scale=float(cfg_scale),
+        audio_format=audio_format.strip().lower(),
+        filename_prefix=prefix,
+        abc_text=abc_text,
+        reference_filename=reference_filename.strip() or None,
+    )
+
+    job_id = uuid.uuid4().hex[:10]
+    meta = {
+        "style": style.strip(),
+        "lyrics": lyrics.strip(),
+        "mode": mode.strip(),
+        "seed": active_seed,
+        "abc": abc_text.strip(),
+        "reference": reference_filename.strip(),
+        "filename_prefix": prefix,
+    }
+    JOBS[job_id] = {
+        "id": job_id,
+        "status": "running",
+        "stage": "Đang khởi tạo workflow...",
+        "progress": 0,
+        "step_progress": "",
+        "logs": [],
+        "tracks": [],
+        "error": "",
+    }
+    asyncio.create_task(run_comfy_job(job_id, wf, meta))
+    return {"job_id": job_id, "seed": active_seed}
+
+
+@app.get("/api/job/{job_id}")
+async def get_job(job_id: str):
+    if job_id not in JOBS:
+        raise HTTPException(status_code=404, detail="Không tìm thấy job.")
+    return JOBS[job_id]
+
+
+@app.post("/api/interrupt")
+async def interrupt():
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(f"{COMFY_URL}/interrupt")
+        return {"ok": True}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @app.get("/api/library")
@@ -120,211 +431,10 @@ async def delete_track(track_id: str):
     kept = []
     for it in items:
         if it.get("id") == track_id:
-            audio_file = OUT_DIR / it.get("filename", "")
-            if audio_file.exists():
-                audio_file.unlink()
-            meta_file = OUT_DIR / it.get("meta_filename", "")
-            if meta_file.exists():
-                meta_file.unlink()
+            p = COMFY_OUTPUT / it.get("filename", "")
+            if p.exists():
+                p.unlink()
         else:
             kept.append(it)
     save_history(kept)
     return {"ok": True}
-
-
-@app.post("/api/synth")
-async def submit_synth(payload: Dict[str, Any]):
-    if payload.get("seed") is None or int(payload.get("seed", -1)) < 0:
-        payload["seed"] = random.randint(1, 2**31 - 1)
-    if not payload.get("output_format"):
-        payload["output_format"] = "mp3"
-
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(f"{YUE_SERVER_URL}/synth", json=payload)
-        if r.status_code >= 400:
-            raise HTTPException(status_code=r.status_code, detail=r.text)
-        data = r.json()
-        return {"job_id": data.get("id") or data.get("job_id"), "raw": data, "request": payload}
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"Không kết nối được yue-server: {e}")
-
-
-@app.get("/api/job/{job_id}")
-async def poll_job(job_id: str):
-    if job_id in JOB_CACHE:
-        return JOB_CACHE[job_id]
-
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        r = await client.get(f"{YUE_SERVER_URL}/job", params={"id": job_id})
-        if r.status_code >= 400:
-            raise HTTPException(status_code=r.status_code, detail=r.text)
-        status_data = r.json()
-
-        state = str(status_data.get("status", "")).lower()
-        if state in {"done", "completed", "finished", "ok"}:
-            res = await client.get(f"{YUE_SERVER_URL}/job", params={"id": job_id, "result": "1"}, timeout=300.0)
-            if res.status_code >= 400:
-                raise HTTPException(status_code=res.status_code, detail=res.text)
-
-            ctype = res.headers.get("content-type", "")
-            tracks = parse_multipart_mixed(ctype, res.content)
-            saved_tracks = []
-            history = load_history()
-
-            for idx, tr in enumerate(tracks):
-                ts = int(time.time() * 1000)
-                track_id = f"{ts}_{job_id}_{idx}"
-                ext = tr["ext"]
-                filename = f"yue2_{track_id}.{ext}"
-                meta_filename = f"yue2_{track_id}.json"
-
-                (OUT_DIR / filename).write_bytes(tr["audio"])
-                (OUT_DIR / meta_filename).write_text(
-                    json.dumps(tr["meta"], ensure_ascii=False, indent=2), encoding="utf-8"
-                )
-
-                item = {
-                    "id": track_id,
-                    "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                    "filename": filename,
-                    "meta_filename": meta_filename,
-                    "url": f"/outputs/{filename}",
-                    "style": tr["meta"].get("style", ""),
-                    "lyrics": tr["meta"].get("lyrics", ""),
-                    "abc": tr["meta"].get("abc", ""),
-                    "seed": tr["meta"].get("seed", ""),
-                    "cot": tr["meta"].get("cot", ""),
-                    "has_semantic": bool(tr["meta"].get("semantic_tokens")),
-                    "replay_json": tr["meta"],
-                }
-                history.insert(0, item)
-                saved_tracks.append(item)
-
-            save_history(history[:100])
-            result_payload = {"status": "done", "tracks": saved_tracks, "raw": status_data}
-            JOB_CACHE[job_id] = result_payload
-            return result_payload
-
-        return {"status": state or "running", "raw": status_data}
-
-
-@app.post("/api/job/{job_id}/cancel")
-async def cancel_job(job_id: str):
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        r = await client.post(f"{YUE_SERVER_URL}/job", params={"id": job_id, "cancel": "1"})
-    return {"ok": r.status_code < 400, "detail": r.text}
-
-
-@app.get("/api/logs")
-async def stream_logs():
-    async def event_gen():
-        try:
-            async with httpx.AsyncClient(timeout=None) as client:
-                async with client.stream("GET", f"{YUE_SERVER_URL}/logs") as r:
-                    async for chunk in r.aiter_text():
-                        yield chunk
-        except Exception as e:
-            yield f"data: [Log stream disconnected: {e}]\n\n"
-
-    return StreamingResponse(event_gen(), media_type="text/event-stream")
-
-
-@app.post("/api/plan")
-async def plan_abc(payload: Dict[str, Any]):
-    # Chay rieng ./build/yue-plan de tao ABC score truoc khi render audio
-    ts = int(time.time() * 1000)
-    req_path = TMP_DIR / f"plan_{ts}.json"
-    out_abc = TMP_DIR / f"plan_{ts}.abc"
-    req_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-
-    cmd = [
-        str(BUILD / "yue-plan"),
-        "--model", str(BACKBONE_GGUF),
-        "--request", str(req_path),
-        "--out", str(out_abc),
-    ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0 or not out_abc.exists():
-        raise HTTPException(status_code=500, detail=(stderr or stdout).decode("utf-8", errors="replace")[-1500:])
-
-    abc_text = out_abc.read_text(encoding="utf-8", errors="replace")
-    req_path.unlink(missing_ok=True)
-    out_abc.unlink(missing_ok=True)
-    return {"abc": abc_text}
-
-
-@app.post("/api/transcribe")
-async def transcribe_audio(
-    file: UploadFile = File(...),
-    melody_only: bool = Form(True),
-):
-    # Chuyen MP3/WAV thanh ban nhac ABC bang SheetSage2-Q8_0 (ho tro Cover)
-    if not TRANSCRIBER_GGUF.exists():
-        raise HTTPException(status_code=400, detail="Chưa có file SheetSage2-Q8_0.gguf trong models/")
-
-    ts = int(time.time() * 1000)
-    suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
-    in_path = TMP_DIR / f"tr_{ts}{suffix}"
-    out_abc = TMP_DIR / f"tr_{ts}.abc"
-    with in_path.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    cmd = [
-        str(BUILD / "yue-transcribe"),
-        "--model", str(TRANSCRIBER_GGUF),
-        "--audio", str(in_path),
-        "--out", str(out_abc),
-    ]
-    if melody_only:
-        cmd.append("--melody-only")
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    stdout, stderr = await proc.communicate()
-    in_path.unlink(missing_ok=True)
-
-    if proc.returncode != 0 or not out_abc.exists():
-        raise HTTPException(status_code=500, detail=(stderr or stdout).decode("utf-8", errors="replace")[-1500:])
-
-    abc_text = out_abc.read_text(encoding="utf-8", errors="replace")
-    out_abc.unlink(missing_ok=True)
-    return {"abc": abc_text, "cot": "melody" if melody_only else "full"}
-
-
-@app.post("/api/tokenize")
-async def tokenize_audio(file: UploadFile = File(...)):
-    # Trich xuat semantic_tokens (25 token/giay) bang Mothersuperior v9 tokenizer
-    if not TOKENIZER_GGUF.exists():
-        raise HTTPException(status_code=400, detail="Chưa có file yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf trong models/")
-
-    ts = int(time.time() * 1000)
-    suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
-    in_path = TMP_DIR / f"tok_{ts}{suffix}"
-    out_csv = TMP_DIR / f"tok_{ts}.csv"
-    with in_path.open("wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    cmd = [
-        str(BUILD / "yue-tokenize"),
-        "--model", str(TOKENIZER_GGUF),
-        "--audio", str(in_path),
-        "--out", str(out_csv),
-    ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    stdout, stderr = await proc.communicate()
-    in_path.unlink(missing_ok=True)
-
-    if proc.returncode != 0 or not out_csv.exists():
-        raise HTTPException(status_code=500, detail=(stderr or stdout).decode("utf-8", errors="replace")[-1500:])
-
-    raw = out_csv.read_text(encoding="utf-8", errors="replace").strip()
-    out_csv.unlink(missing_ok=True)
-    tokens = [int(x.strip()) for x in re.split(r"[\s,]+", raw) if x.strip().isdigit()]
-    return {"semantic_tokens": tokens, "count": len(tokens)}

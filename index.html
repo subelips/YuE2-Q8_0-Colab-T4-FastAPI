@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>YuE2-Q8_0 Studio (FastAPI)</title>
+  <title>YuE2 Studio — ComfyUI + FastAPI (Colab T4)</title>
   <style>
     :root {
       --bg: #0c0e14; --panel: #141822; --panel-2: #1b2130; --border: #2a3246;
-      --text: #eef1f7; --muted: #9aa4bc; --accent: #7c5cff; --accent-2: #22d3ee;
-      --ok: #22c55e; --err: #ef4444; --warn: #f59e0b;
+      --text: #eef1f7; --muted: #9aa4bc; --accent: #ec4899; --accent-2: #22d3ee;
+      --purple: #7c5cff; --ok: #22c55e; --err: #ef4444; --warn: #f59e0b;
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); }
@@ -25,7 +25,7 @@
     main { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; max-width: 1440px; margin: 0 auto; padding: 18px; }
     @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
-    .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; }
+    .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 5px; }
     input[type=text], input[type=number], select, textarea {
       width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
@@ -42,63 +42,103 @@
     }
     button:hover { filter: brightness(1.12); }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    .btn-primary { background: linear-gradient(135deg, var(--accent), #5b3df5); }
+    .btn-primary { background: linear-gradient(135deg, var(--accent), var(--purple)); }
     .btn-cyan { background: #0e7490; }
     .btn-danger { background: #b91c1c; }
-    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
-    .tab { padding: 7px 12px; border-radius: 8px; background: var(--panel-2); color: var(--muted); font-size: 12px; cursor: pointer; }
-    .tab.active { background: var(--accent); color: #fff; }
     .track { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
     .track-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
     audio { width: 100%; height: 38px; margin: 6px 0; }
     pre.logs {
       background: #090b10; border: 1px solid var(--border); border-radius: 9px;
-      padding: 10px; height: 220px; overflow: auto; font-size: 11px; color: #a8b5cf; margin: 0;
+      padding: 10px; height: 220px; overflow: auto; font-size: 11px; color: #a8b5cf; margin: 0; white-space: pre-wrap;
     }
+    .bar-wrap { background: #0f172a; border: 1px solid var(--border); border-radius: 999px; height: 10px; overflow: hidden; margin-top: 10px; }
+    .bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width .25s; }
     .msg { font-size: 12px; color: var(--accent-2); margin-top: 8px; min-height: 18px; white-space: pre-wrap; }
     .small { font-size: 11px; color: var(--muted); }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #1e293b; font-size: 11px; color: #cbd5e1; margin-top: 6px; }
   </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <span>🎵 YuE2-Q8_0 Studio</span>
-    <span class="badge">yue2.cpp + FastAPI · Colab T4</span>
+    <span>🎵 YuE2 Studio</span>
+    <span class="badge">ComfyUI FP16 + FastAPI · Colab T4</span>
   </div>
-  <div class="small"><span id="dot" class="status-dot"></span><span id="srvText">Đang kiểm tra yue-server...</span></div>
+  <div style="display:flex;align-items:center;gap:12px;">
+    <button id="btnFree" style="padding:5px 10px;font-size:11px;">🧹 Xả VRAM/RAM</button>
+    <div class="small"><span id="dot" class="status-dot"></span><span id="srvText">Đang kiểm tra ComfyUI...</span></div>
+  </div>
 </header>
 
 <main>
   <section>
     <div class="card">
       <h3>
-        <span>Soạn nhạc</span>
-        <select id="preset" style="width:auto;max-width:260px;padding:5px 8px;font-size:12px;">
-          <option value="">-- Chọn Preset mẫu --</option>
-        </select>
+        <span>1. Nhạc gốc (Tùy chọn — dùng cho AI Cover)</span>
+      </h3>
+      <div class="small">Bỏ trống nếu muốn tạo nhạc mới từ đầu (Text-to-Music). Tải lên MP3/WAV/FLAC nếu muốn Cover theo giai điệu bằng <b>SheetSage2</b>.</div>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+        <input id="refFile" type="file" accept="audio/*" />
+        <button id="btnUpload" class="btn-cyan" style="white-space:nowrap;">↑ Tải lên</button>
+        <button id="btnClearRef" style="white-space:nowrap;">✕ Bỏ file</button>
+      </div>
+      <div id="refBadge" class="pill" style="display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h3>
+        <span>2. Phong cách, Giọng hát & Lời bài hát</span>
       </h3>
 
-      <label>Style / Thể loại (prompt)</label>
-      <textarea id="style" rows="2" placeholder="Ví dụ: Modern pop ballad, acoustic guitar, soft piano, emotional vocal, 96 BPM"></textarea>
+      <div class="row-2">
+        <div>
+          <label>Preset thể loại Cover / Nhạc</label>
+          <select id="genrePreset"></select>
+        </div>
+        <div>
+          <label>Chất giọng / Quãng giọng (Vocal Character)</label>
+          <select id="vocalPreset"></select>
+        </div>
+      </div>
+
+      <label>Style / Thể loại (prompt chi tiết)</label>
+      <textarea id="style" rows="3"></textarea>
 
       <label>Lời bài hát (Lyrics — dùng thẻ [Verse], [Chorus], [Bridge], [Outro])</label>
       <textarea id="lyrics" rows="8"></textarea>
 
       <div class="row">
         <div>
-          <label>Chế độ lập kế hoạch (CoT)</label>
-          <select id="cot">
+          <label>Chế độ (Mode)</label>
+          <select id="mode">
+            <option value="melody" selected>melody (Giữ giai điệu)</option>
             <option value="full">full (Giai điệu + Hợp âm)</option>
-            <option value="melody" selected>melody (Chỉ giai điệu)</option>
-            <option value="off">off (Tạo thẳng)</option>
+            <option value="off">off (Tạo tự do)</option>
           </select>
         </div>
         <div>
+          <label>Thời lượng tối đa (giây)</label>
+          <input id="max_duration" type="number" value="120" min="30" max="600" />
+        </div>
+        <div>
           <label>Định dạng xuất</label>
-          <select id="output_format">
-            <option value="mp3" selected>MP3 (48 kHz stereo)</option>
-            <option value="wav">WAV (48 kHz stereo)</option>
+          <select id="audio_format">
+            <option value="mp3" selected>MP3 (320k)</option>
+            <option value="wav">WAV</option>
+            <option value="flac">FLAC</option>
           </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Steps (KSampler)</label>
+          <input id="steps" type="number" value="20" min="8" max="60" />
+        </div>
+        <div>
+          <label>CFG Scale</label>
+          <input id="cfg_scale" type="number" step="0.1" value="1.0" />
         </div>
         <div>
           <label>Seed (-1 = ngẫu nhiên)</label>
@@ -108,78 +148,36 @@
 
       <div class="row">
         <div>
-          <label>Số bước Flow Matching (ODE)</label>
-          <input id="ode_steps" type="number" value="16" min="4" max="64" />
+          <label>Temperature</label>
+          <input id="temperature" type="number" step="0.05" value="1.0" />
         </div>
         <div>
-          <label>Solver</label>
-          <select id="ode_method">
-            <option value="euler" selected>euler (nhanh cho T4)</option>
-            <option value="midpoint">midpoint (mặc định gốc)</option>
+          <label>Sampler</label>
+          <select id="sampler_name">
+            <option value="euler" selected>euler</option>
+            <option value="euler_ancestral">euler_ancestral</option>
+            <option value="dpmpp_2m">dpmpp_2m</option>
           </select>
         </div>
         <div>
-          <label>CFG Scale</label>
-          <input id="cfg_scale" type="number" step="0.1" value="1.0" />
+          <label>Scheduler</label>
+          <select id="scheduler">
+            <option value="simple" selected>simple</option>
+            <option value="normal">normal</option>
+            <option value="karras">karras</option>
+          </select>
         </div>
       </div>
 
-      <div class="row-2">
-        <div>
-          <label>Giới hạn thời lượng (max_tokens · 25 tok = 1 giây)</label>
-          <select id="max_tokens">
-            <option value="1500" selected>~1 phút (1500)</option>
-            <option value="3000">~2 phút (3000)</option>
-            <option value="4500">~3 phút (4500)</option>
-            <option value="9000">~6 phút (9000)</option>
-          </select>
-        </div>
-        <div>
-          <label>LoRA Adapter (chọn khi dùng Semantic Tokens)</label>
-          <select id="adapter"><option value="">Không dùng</option></select>
-        </div>
-      </div>
+      <label>ABC Score thủ công (tùy chọn — bỏ qua nếu dùng nhạc gốc ở mục 1)</label>
+      <textarea id="abc_text" class="mono" rows="4" placeholder="(Để trống nếu tạo mới hoặc đã tải lên file nhạc gốc để SheetSage2 tự trích xuất)"></textarea>
 
       <div class="btns">
-        <button id="btnSynth" class="btn-primary">▶ Tạo Bài Hát</button>
-        <button id="btnPlan" class="btn-cyan">🎼 Chỉ tạo bản nhạc ABC</button>
-        <button id="btnCancel" class="btn-danger" disabled>■ Dừng</button>
+        <button id="btnGen" class="btn-primary">▶ Tạo Bài Hát / Cover</button>
+        <button id="btnStop" class="btn-danger" disabled>■ Dừng</button>
       </div>
+      <div class="bar-wrap"><div id="bar" class="bar"></div></div>
       <div id="statusMsg" class="msg"></div>
-    </div>
-
-    <div class="card">
-      <div class="tabs">
-        <div class="tab active" data-tab="abc">ABC Score (Chỉnh sửa nốt)</div>
-        <div class="tab" data-tab="cover">Cover / Transcribe</div>
-        <div class="tab" data-tab="tokens">Semantic Tokens (Replay)</div>
-      </div>
-
-      <div id="tab-abc">
-        <div class="small">Bạn có thể tự sửa hợp âm / nốt nhạc ABC bên dưới rồi bấm "Tạo Bài Hát".</div>
-        <textarea id="abc" class="mono" rows="7" placeholder="(Trống — AI sẽ tự sáng tác ABC score nếu CoT khác 'off')"></textarea>
-      </div>
-
-      <div id="tab-cover" style="display:none;">
-        <div class="small">Tải lên MP3/WAV → SheetSage2-Q8_0 trích xuất giai điệu/hợp âm ABC để Cover sang phong cách mới.</div>
-        <input id="coverFile" type="file" accept="audio/*" style="margin-top:8px;" />
-        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;">
-          <input id="melodyOnly" type="checkbox" checked /> Chỉ lấy giai điệu (melody-only — dễ phối lại nhạc mới)
-        </label>
-        <div class="btns">
-          <button id="btnTranscribe" class="btn-cyan">🎤 Trích xuất ABC từ Audio</button>
-        </div>
-      </div>
-
-      <div id="tab-tokens" style="display:none;">
-        <div class="small">Dán semantic_tokens hoặc trích xuất từ audio gốc để render lại (nên chọn LoRA <b>nar_lora_joint_v4.bf16.safetensors</b>).</div>
-        <input id="tokFile" type="file" accept="audio/*" style="margin-top:8px;" />
-        <div class="btns">
-          <button id="btnTokenize" class="btn-cyan">🔢 Tokenize Audio</button>
-          <button id="btnClearTok">Xóa tokens</button>
-        </div>
-        <textarea id="semantic_tokens" class="mono" rows="4" style="margin-top:8px;" placeholder="[12, 45, 98, ...]"></textarea>
-      </div>
     </div>
   </section>
 
@@ -194,7 +192,7 @@
 
     <div class="card">
       <h3>
-        <span>Log yue-server (realtime)</span>
+        <span>Tiến trình & Log</span>
         <button id="btnClearLog" style="padding:5px 10px;font-size:11px;">Xóa log</button>
       </h3>
       <pre id="logs" class="logs"></pre>
@@ -203,100 +201,108 @@
 </main>
 
 <script>
-const PRESETS = {
-  "V-Pop Ballad (Piano & Acoustic)": {
-    style: "Vietnamese pop ballad, emotional vocal, warm grand piano, soft acoustic guitar, gentle strings, 82 BPM",
-    lyrics: "[Verse 1]\nChiều buông nhẹ trên góc phố quen\nÁnh đèn vàng rơi xuống vai mềm\nTừng lời hẹn xưa vẫn còn đây\nTrôi theo từng cơn gió nhẹ bay\n[Chorus]\nNếu mai này ta có gặp lại nhau\nXin giữ nụ cười như phút ban đầu\nDẫu bao mùa trôi qua thật nhanh\nKý ức này vẫn mãi trong lành"
-  },
-  "Tonight Awake (Funk / Nu-Disco)": {
-    style: "Mandarin funk, nu-disco, infectious slap bass, lush Rhodes piano, crisp rhythm guitar, silky smooth vocal, 118 BPM",
-    lyrics: "[Verse 1]\n夜色降临 街灯渐次亮起\n微风带走白日的喧嚣气息\n随着节奏 迈开随性的步履\n今晚的旋律 只属于我和你\n[Chorus]\n今晚不眠 尽情沉醉在光影之间\n跳动的节拍 跨越所有的界线\n举起酒杯 庆祝这未完的诗篇\n让音乐伴随 直到破晓的黎明前"
-  },
-  "Modern English Rock": {
-    style: "Modern English rock, emotive male lead vocal, melodic overdrive guitars, punchy drums, uplifting anthem, 125 BPM",
-    lyrics: "[Verse 1]\nStanding on the edge of tomorrow's dream\nNothing is as quiet as it used to seem\nWe carried our hopes through the pouring rain\nTurning the struggle right into gain\n[Chorus]\nThis is our passion, this is our time\nReaching the summit, starting the climb\nVoices echoing out in the clear\nEverything we fought for is finally here!"
-  },
-  "Jazz-Funk Cover": {
-    style: "Jazz-funk, warm lead vocal, Rhodes piano, electric bass, tight brass section, brushed drums",
-    lyrics: "[Verse]\nShould old acquaintance be forgot\nAnd never brought to mind?\nShould old acquaintance be forgot\nAnd days of auld lang syne?\n[Chorus]\nFor auld lang syne, my dear\nFor auld lang syne\nWe will take a cup of kindness yet\nFor days of auld lang syne!"
-  }
+const GENRES = {
+  "V-Pop Ballad (Piano & Acoustic)": "Vietnamese pop ballad, emotional vocal, warm grand piano, soft acoustic guitar, gentle strings, 82 BPM",
+  "Acoustic Folk Unplugged": "Intimate acoustic cover, clean fingerstyle acoustic guitar, warm upright bass, gentle shaker, natural studio room reverb",
+  "Female-to-Deep Male Rock": "Modern rock cover, punchy drums, gritty rhythm guitars, driving bassline, wide stadium reverb",
+  "Male-to-Female Pop": "Modern glossy pop cover, crisp synth pads, tight electronic drums, sparkling piano chords, polished radio mix",
+  "80s Vintage Synthwave Flip": "1980s retro synthwave, analog polysynths, gated reverb snare, pulsing bassline, nostalgic neon vibe",
+  "Intimate Late-Night Jazz Lounge": "Late-night jazz lounge, warm Rhodes piano, upright walking bass, brushed drums, subtle brass fills",
+  "Lofi Chillhop Coffee Shop": "Lo-fi chillhop, dusty vinyl crackle, mellow electric piano chords, laid-back boom bap drums, warm sub bass",
+  "Aggressive Modern Metalcore": "Modern metalcore, heavy downtuned guitars, double-kick drums, intense energetic mix, punchy bass",
+  "Epic Orchestral Trailer": "Epic cinematic orchestral, sweeping strings, thunderous taiko drums, heroic brass section, dramatic choir"
+};
+
+const VOCALS = {
+  "Giữ nguyên / Trung tính": "",
+  "Deep Male Baritone (Trầm ấm, -1 quãng tám)": "deep male baritone vocal, singing 1 octave lower, rich chest resonance",
+  "Raw Gritty Alt-Rock Male": "raw gritty alt-rock male lead vocal, passionate raspy delivery",
+  "High Soaring Male Rock Tenor": "high soaring male rock tenor vocal, powerful belting chorus",
+  "Warm Acoustic Female Alto": "warm acoustic female alto vocal, intimate breathy tone",
+  "Airy Dream-Pop Female Soprano": "airy dream-pop female soprano vocal, ethereal soft timbre",
+  "Smooth Soul / R&B Crooner": "smooth soul R&B vocal, velvety tone, subtle vocal runs",
+  "Vintage 1950s Jazz Male Crooner": "vintage 1950s jazz male crooner vocal, warm classic phrasing"
 };
 
 const $ = (id) => document.getElementById(id);
-let currentJobId = null;
+let uploadedRef = "";
 let pollTimer = null;
 
-const presetSel = $("preset");
-Object.keys(PRESETS).forEach(k => {
-  const o = document.createElement("option"); o.value = k; o.textContent = k; presetSel.appendChild(o);
+// Populate dropdowns
+const gSel = $("genrePreset");
+Object.keys(GENRES).forEach(k => {
+  const o = document.createElement("option"); o.value = k; o.textContent = k; gSel.appendChild(o);
 });
-presetSel.onchange = () => {
-  const p = PRESETS[presetSel.value];
-  if (p) { $("style").value = p.style; $("lyrics").value = p.lyrics; }
-};
-$("style").value = PRESETS["V-Pop Ballad (Piano & Acoustic)"].style;
-$("lyrics").value = PRESETS["V-Pop Ballad (Piano & Acoustic)"].lyrics;
-
-document.querySelectorAll(".tab").forEach(t => {
-  t.onclick = () => {
-    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
-    t.classList.add("active");
-    ["abc", "cover", "tokens"].forEach(n => $("tab-" + n).style.display = (n === t.dataset.tab ? "block" : "none"));
-  };
+const vSel = $("vocalPreset");
+Object.keys(VOCALS).forEach(k => {
+  const o = document.createElement("option"); o.value = k; o.textContent = k; vSel.appendChild(o);
 });
 
-function buildRequest() {
-  const req = {
-    style: $("style").value.trim(),
-    lyrics: $("lyrics").value.trim(),
-    cot: $("cot").value,
-    output_format: $("output_format").value,
-    seed: parseInt($("seed").value || "-1", 10),
-    ode_steps: parseInt($("ode_steps").value || "16", 10),
-    ode_method: $("ode_method").value,
-    cfg_scale: parseFloat($("cfg_scale").value || "1.0"),
-    max_tokens: parseInt($("max_tokens").value || "1500", 10),
-  };
-  const abc = $("abc").value.trim();
-  if (abc) {
-    req.abc = abc;
-    if (req.cot === "off") req.cot = "melody";
-  }
-  const tokStr = $("semantic_tokens").value.trim();
-  if (tokStr) {
-    try {
-      const parsed = JSON.parse(tokStr);
-      if (Array.isArray(parsed) && parsed.length) req.semantic_tokens = parsed;
-    } catch (_) {}
-  }
-  const ad = $("adapter").value;
-  if (ad) req.adapters = [{ name: ad, strength: 1.0 }];
-  return req;
+function refreshStyle() {
+  const base = GENRES[gSel.value] || "";
+  const voc = VOCALS[vSel.value] || "";
+  $("style").value = voc ? `${base}, ${voc}` : base;
 }
+gSel.onchange = refreshStyle;
+vSel.onchange = refreshStyle;
+refreshStyle();
+
+$("lyrics").value = `[Verse 1]
+Chiều buông nhẹ trên góc phố quen
+Ánh đèn vàng rơi xuống vai mềm
+Từng lời hẹn xưa vẫn còn đây
+Trôi theo từng cơn gió nhẹ bay
+
+[Chorus]
+Nếu mai này ta có gặp lại nhau
+Xin giữ nụ cười như phút ban đầu
+Dẫu bao mùa trôi qua thật nhanh
+Ký ức này vẫn mãi trong lành`;
 
 async function checkHealth() {
   try {
     const r = await fetch("/api/health");
     if (r.ok) {
       $("dot").className = "status-dot ok";
-      $("srvText").textContent = "yue-server đang chạy (Q8_0)";
+      $("srvText").textContent = "ComfyUI online (127.0.0.1:8188)";
     } else throw new Error();
   } catch {
     $("dot").className = "status-dot err";
-    $("srvText").textContent = "yue-server chưa sẵn sàng";
+    $("srvText").textContent = "ComfyUI chưa sẵn sàng";
   }
 }
 
-async function loadAdapters() {
+$("btnFree").onclick = async () => {
+  await fetch("/api/free", { method: "POST" });
+  $("statusMsg").textContent = "🧹 Đã yêu cầu ComfyUI xả VRAM/RAM.";
+};
+
+$("btnUpload").onclick = async () => {
+  const file = $("refFile").files[0];
+  if (!file) { $("statusMsg").textContent = "Chọn file MP3/WAV/FLAC trước."; return; }
+  const fd = new FormData(); fd.append("file", file);
+  $("btnUpload").disabled = true;
   try {
-    const d = await (await fetch("/api/adapters")).json();
-    const sel = $("adapter");
-    sel.innerHTML = '<option value="">Không dùng</option>';
-    (d.adapters || []).forEach(name => {
-      const o = document.createElement("option"); o.value = name; o.textContent = name; sel.appendChild(o);
-    });
-  } catch {}
-}
+    const r = await fetch("/api/upload", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || JSON.stringify(d));
+    uploadedRef = d.filename;
+    $("refBadge").style.display = "inline-block";
+    $("refBadge").textContent = `🎵 Đang dùng nhạc gốc: ${d.original} (${d.filename})`;
+    $("statusMsg").textContent = "✅ Đã tải file nhạc gốc lên ComfyUI/input!";
+  } catch (e) {
+    $("statusMsg").textContent = "Lỗi upload: " + e.message;
+  } finally {
+    $("btnUpload").disabled = false;
+  }
+};
+
+$("btnClearRef").onclick = () => {
+  uploadedRef = "";
+  $("refFile").value = "";
+  $("refBadge").style.display = "none";
+  $("statusMsg").textContent = "Đã bỏ file nhạc gốc (chuyển về chế độ Text-to-Music).";
+};
 
 async function loadLibrary() {
   try {
@@ -311,7 +317,7 @@ async function loadLibrary() {
       div.className = "track";
       div.innerHTML = `
         <div class="track-head">
-          <span><b>${it.created_at}</b> · Seed: ${it.seed} · CoT: ${it.cot || "—"}</span>
+          <span><b>${it.created_at}</b> · Seed: ${it.seed} · ${it.elapsed}s</span>
           <span>
             <a href="${it.url}" download style="color:var(--accent-2);margin-right:8px;">Tải về</a>
             <a href="#" data-del="${it.id}" style="color:var(--err);">Xóa</a>
@@ -320,7 +326,7 @@ async function loadLibrary() {
         <div class="small" style="margin-bottom:4px;">${(it.style || "").slice(0, 120)}</div>
         <audio controls src="${it.url}"></audio>
         <div class="btns" style="margin-top:6px;">
-          <button style="padding:5px 9px;font-size:11px;" data-reuse="${it.id}">↺ Nạp lại cấu hình / Replay</button>
+          <button style="padding:5px 9px;font-size:11px;" data-reuse="${it.id}">↺ Nạp lại cấu hình</button>
         </div>`;
       div.querySelector("[data-del]").onclick = async (e) => {
         e.preventDefault(); await fetch(`/api/library/${it.id}`, { method: "DELETE" }); loadLibrary();
@@ -328,138 +334,85 @@ async function loadLibrary() {
       div.querySelector("[data-reuse]").onclick = () => {
         if (it.style) $("style").value = it.style;
         if (it.lyrics) $("lyrics").value = it.lyrics;
-        if (it.abc) $("abc").value = it.abc;
+        if (it.abc) $("abc_text").value = it.abc;
         if (it.seed) $("seed").value = it.seed;
-        if (it.replay_json && it.replay_json.semantic_tokens) {
-          $("semantic_tokens").value = JSON.stringify(it.replay_json.semantic_tokens);
-        }
-        $("statusMsg").textContent = "Đã nạp lại cấu hình & semantic_tokens để re-render!";
+        $("statusMsg").textContent = "Đã nạp lại cấu hình & ABC score!";
       };
       box.appendChild(div);
     });
   } catch {}
 }
 
-$("btnSynth").onclick = async () => {
-  const req = buildRequest();
-  if (!req.style || !req.lyrics) { $("statusMsg").textContent = "Hãy nhập đủ Style và Lyrics."; return; }
-  $("btnSynth").disabled = true; $("btnCancel").disabled = false;
-  $("statusMsg").textContent = "Đang gửi job sang yue-server...";
+$("btnGen").onclick = async () => {
+  const fd = new FormData();
+  fd.append("style", $("style").value);
+  fd.append("lyrics", $("lyrics").value);
+  fd.append("mode", $("mode").value);
+  fd.append("max_duration", $("max_duration").value);
+  fd.append("seed", $("seed").value);
+  fd.append("steps", $("steps").value);
+  fd.append("sampler_name", $("sampler_name").value);
+  fd.append("scheduler", $("scheduler").value);
+  fd.append("temperature", $("temperature").value);
+  fd.append("cfg_scale", $("cfg_scale").value);
+  fd.append("audio_format", $("audio_format").value);
+  fd.append("abc_text", $("abc_text").value);
+  fd.append("reference_filename", uploadedRef);
+
+  $("btnGen").disabled = true; $("btnStop").disabled = false;
+  $("bar").style.width = "5%";
+  $("statusMsg").textContent = "Đang gửi job sang ComfyUI...";
+
   try {
-    const r = await fetch("/api/synth", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req)
-    });
+    const r = await fetch("/api/generate", { method: "POST", body: fd });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || JSON.stringify(d));
-    currentJobId = String(d.job_id);
-    $("statusMsg").textContent = `Job #${currentJobId} đang xử lý... (xem tiến trình ở ô Log bên phải)`;
+    const jobId = d.job_id;
+    $("statusMsg").textContent = `Job #${jobId} (seed ${d.seed}) đang chạy...`;
 
+    if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
       try {
-        const jr = await fetch(`/api/job/${currentJobId}`);
+        const jr = await fetch(`/api/job/${jobId}`);
         const jd = await jr.json();
+        $("logs").textContent = (jd.logs || []).join("\n");
+        $("logs").scrollTop = $("logs").scrollHeight;
+        if (jd.progress) $("bar").style.width = jd.progress + "%";
+        $("statusMsg").textContent = `[${jd.stage || jd.status}] ${jd.step_progress || ""}`;
+
         if (jd.status === "done") {
           clearInterval(pollTimer);
-          $("btnSynth").disabled = false; $("btnCancel").disabled = true;
-          $("statusMsg").textContent = `✅ Hoàn tất Job #${currentJobId}!`;
-          if (jd.tracks && jd.tracks[0] && jd.tracks[0].abc) $("abc").value = jd.tracks[0].abc;
+          $("bar").style.width = "100%";
+          $("btnGen").disabled = false; $("btnStop").disabled = true;
+          if (jd.abc) $("abc_text").value = jd.abc;
+          $("statusMsg").textContent = `✅ Hoàn tất trong ${jd.elapsed}s!`;
           loadLibrary();
-        } else if (jd.status === "error" || jd.status === "failed" || jd.status === "cancelled") {
+        } else if (jd.status === "error" || jd.status === "cancelled") {
           clearInterval(pollTimer);
-          $("btnSynth").disabled = false; $("btnCancel").disabled = true;
-          $("statusMsg").textContent = `❌ Job kết thúc với trạng thái: ${jd.status}`;
+          $("btnGen").disabled = false; $("btnStop").disabled = true;
+          $("statusMsg").textContent = `❌ ${jd.error || "Đã dừng"}`;
         }
       } catch (err) {
         clearInterval(pollTimer);
-        $("btnSynth").disabled = false; $("btnCancel").disabled = true;
-        $("statusMsg").textContent = "Lỗi poll job: " + err.message;
+        $("btnGen").disabled = false; $("btnStop").disabled = true;
+        $("statusMsg").textContent = "Lỗi poll: " + err.message;
       }
-    }, 2500);
+    }, 1500);
   } catch (e) {
-    $("btnSynth").disabled = false; $("btnCancel").disabled = true;
+    $("btnGen").disabled = false; $("btnStop").disabled = true;
     $("statusMsg").textContent = "Lỗi: " + e.message;
   }
 };
 
-$("btnCancel").onclick = async () => {
-  if (!currentJobId) return;
-  await fetch(`/api/job/${currentJobId}/cancel`, { method: "POST" });
-  $("statusMsg").textContent = "Đã gửi yêu cầu dừng job #" + currentJobId;
+$("btnStop").onclick = async () => {
+  await fetch("/api/interrupt", { method: "POST" });
+  $("statusMsg").textContent = "Đã gửi lệnh dừng tới ComfyUI.";
 };
 
-$("btnPlan").onclick = async () => {
-  const req = buildRequest();
-  $("btnPlan").disabled = true;
-  $("statusMsg").textContent = "Đang chạy yue-plan (chỉ tạo bản nhạc ABC)...";
-  try {
-    const r = await fetch("/api/plan", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req)
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || JSON.stringify(d));
-    $("abc").value = d.abc || "";
-    $("statusMsg").textContent = "✅ Đã tạo ABC score! Sửa nếu muốn rồi bấm Tạo Bài Hát.";
-  } catch (e) {
-    $("statusMsg").textContent = "Lỗi plan: " + e.message;
-  } finally {
-    $("btnPlan").disabled = false;
-  }
-};
-
-$("btnTranscribe").onclick = async () => {
-  const file = $("coverFile").files[0];
-  if (!file) { $("statusMsg").textContent = "Chọn file MP3/WAV trước."; return; }
-  const fd = new FormData();
-  fd.append("file", file);
-  fd.append("melody_only", $("melodyOnly").checked ? "true" : "false");
-  $("btnTranscribe").disabled = true;
-  $("statusMsg").textContent = "Đang transcribe audio bằng SheetSage2-Q8_0...";
-  try {
-    const r = await fetch("/api/transcribe", { method: "POST", body: fd });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || JSON.stringify(d));
-    $("abc").value = d.abc || "";
-    $("cot").value = d.cot || "melody";
-    $("statusMsg").textContent = "✅ Đã trích xuất ABC score! Đổi Style/Lyrics rồi bấm Tạo Bài Hát để Cover.";
-    document.querySelector('.tab[data-tab="abc"]').click();
-  } catch (e) {
-    $("statusMsg").textContent = "Lỗi transcribe: " + e.message;
-  } finally {
-    $("btnTranscribe").disabled = false;
-  }
-};
-
-$("btnTokenize").onclick = async () => {
-  const file = $("tokFile").files[0];
-  if (!file) { $("statusMsg").textContent = "Chọn file MP3/WAV trước."; return; }
-  const fd = new FormData(); fd.append("file", file);
-  $("btnTokenize").disabled = true;
-  $("statusMsg").textContent = "Đang tokenize audio...";
-  try {
-    const r = await fetch("/api/tokenize", { method: "POST", body: fd });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || JSON.stringify(d));
-    $("semantic_tokens").value = JSON.stringify(d.semantic_tokens || []);
-    $("statusMsg").textContent = `✅ Đã trích xuất ${d.count} semantic tokens!`;
-  } catch (e) {
-    $("statusMsg").textContent = "Lỗi tokenize: " + e.message;
-  } finally {
-    $("btnTokenize").disabled = false;
-  }
-};
-
-$("btnClearTok").onclick = () => { $("semantic_tokens").value = ""; };
 $("btnRefreshLib").onclick = loadLibrary;
 $("btnClearLog").onclick = () => { $("logs").textContent = ""; };
 
-const es = new EventSource("/api/logs");
-es.onmessage = (ev) => {
-  const el = $("logs");
-  el.textContent += ev.data + "\n";
-  el.scrollTop = el.scrollHeight;
-};
-
-checkHealth(); loadAdapters(); loadLibrary();
+checkHealth(); loadLibrary();
 setInterval(checkHealth, 10000);
 </script>
 </body>
