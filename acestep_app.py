@@ -211,12 +211,19 @@ async def generate(
     }
     if bpm.strip().isdigit():
         body["bpm"] = int(bpm.strip())
-    if eff_task == "cover":
-        body["src_audio_path"] = src_audio_path.strip()
-
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(f"{ACE_URL}/release_task", json=body)
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            if eff_task == "cover":
+                src_path = Path(src_audio_path.strip())
+                form_data = {k: (str(v).lower() if isinstance(v, bool) else str(v)) for k, v in body.items()}
+                with src_path.open("rb") as f:
+                    resp = await client.post(
+                        f"{ACE_URL}/release_task",
+                        data=form_data,
+                        files={"src_audio": (src_path.name, f, "application/octet-stream")},
+                    )
+            else:
+                resp = await client.post(f"{ACE_URL}/release_task", json=body)
         if resp.status_code >= 400:
             raise HTTPException(status_code=resp.status_code, detail=resp.text)
         res_json = resp.json()
