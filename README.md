@@ -19,10 +19,10 @@ Chạy **YuE2-3B** trên **GPU Tesla T4** miễn phí của Google Colab qua bac
 ## Cách sử dụng
 1. Nhấn nút **Open In Colab** ở trên.
 2. Vào **Runtime → Change runtime type → T4 GPU**.
-3. Chạy lần lượt từ **Cell 1** đến **Cell 4** (tất cả đều hiện log realtime).
-4. Nhấn vào đường link `https://....a.free.pinggy.link` hiện ra ở Cell 4 để mở giao diện Web UI.
+3. Bấm **Play** ở **1 cell duy nhất** trong notebook (tự động cài đặt, tải model, tạo Web UI mobile, bật server & mở link Pinggy).
+4. Nhấn nút **Mở Web UI** (`https://....free.pinggy.link`) hiện ra ở cuối cell.
 
 ## Cấu trúc mã nguồn
-- `YuE2_Q8_0_Colab_T4_FastAPI.ipynb` — Notebook Google Colab hoàn chỉnh (4 cell)
+- `YuE2_Q8_0_Colab_T4_FastAPI.ipynb` — Notebook Google Colab **1 cell duy nhất**
 - `app.py` — Backend FastAPI điều khiển ComfyUI qua HTTP + WebSocket
 - `index.html` — Giao diện Web UI (Cover, Text-to-Music, Preset thể loại/giọng, Progress bar, Log & Thư viện)
