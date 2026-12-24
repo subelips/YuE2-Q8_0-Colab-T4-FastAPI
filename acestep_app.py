@@ -80,6 +80,10 @@ async def run_ace_job(
                     job["status"] = "error"
                     job["error"] = str(row.get("result") or "ACE-Step trả về trạng thái thất bại.")
                     job["logs"].append(f"❌ Thất bại: {job['error']}")
+                    api_log = Path("/content/acestep_api.log")
+                    if api_log.exists():
+                        tail = "\n".join(api_log.read_text(encoding="utf-8", errors="replace").splitlines()[-25:])
+                        job["logs"].append("--- Log cuối /content/acestep_api.log ---\n" + tail)
                     return
 
                 if status_code == 1:
@@ -201,6 +205,8 @@ async def generate(
         "vocal_language": vocal_language.strip() or "vi",
         "task_type": eff_task,
         "thinking": False,
+        "use_cot_caption": False,
+        "use_cot_language": False,
         "audio_duration": float(audio_duration),
         "inference_steps": int(inference_steps),
         "audio_format": audio_format.strip().lower(),
