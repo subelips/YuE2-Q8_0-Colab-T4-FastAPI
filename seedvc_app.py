@@ -427,6 +427,19 @@ async def task_convert_and_mix(
         job["progress"] = 25
         job["logs"].append(f"[{time.strftime('%H:%M:%S')}] Seed-VC (f0-condition=True, shift={semi_tone_shift}, cfg={cfg_rate})...")
 
+        # Patch tu dong cho huggingface_hub >= 1.0 (bo proxies / resume_download khoi from_pretrained)
+        bigvgan_py = SEEDVC_DIR / "modules" / "bigvgan" / "bigvgan.py"
+        if bigvgan_py.exists():
+            txt = bigvgan_py.read_text(encoding="utf-8")
+            patched = txt.replace(
+                "proxies: Optional[Dict],", "proxies: Optional[Dict] = None,"
+            ).replace(
+                "resume_download: bool,", "resume_download: bool = False,"
+            )
+            if patched != txt:
+                bigvgan_py.write_text(patched, encoding="utf-8")
+                job["logs"].append("🩹 Đã vá BigVGAN._from_pretrained cho huggingface_hub mới")
+
         cmd = [
             "python3", str(SEEDVC_DIR / "inference.py"),
             "--source", str(vi_vocal_path),
