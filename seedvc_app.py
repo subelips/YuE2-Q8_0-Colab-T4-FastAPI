@@ -131,11 +131,9 @@ def build_yue2_workflow(
         "10": {
             "inputs": {
                 "filename_prefix": filename_prefix,
-                "format": "wav",
-                "format.quality": "320k",
                 "audio": ["33:9", 0],
             },
-            "class_type": "SaveAudioAdvanced",
+            "class_type": "SaveAudio",
         },
     }
 
@@ -361,7 +359,7 @@ async def task_yue_generate_vocal(
         await free_comfy_memory(job)
 
         # Copy vao OUT_DIR de nghe lai ban YuE2 tho
-        raw_copy_name = f"yue_raw_{job_id}.wav"
+        raw_copy_name = f"yue_raw_{job_id}{yue_wav.suffix or '.flac'}"
         raw_copy_path = OUT_DIR / raw_copy_name
         shutil.copy2(yue_wav, raw_copy_path)
 

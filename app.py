@@ -101,15 +101,24 @@ def build_workflow(
             "inputs": {"samples": ["33:8", 0], "vae": ["33:15", 2]},
             "class_type": "VAEDecodeAudio",
         },
-        "10": {
-            "inputs": {
-                "filename_prefix": filename_prefix,
-                "format": audio_format,
-                "format.quality": "320k",
-                "audio": ["33:9", 0],
-            },
-            "class_type": "SaveAudioAdvanced",
-        },
+        "10": (
+            {
+                "inputs": {
+                    "filename_prefix": filename_prefix,
+                    "quality": "320k",
+                    "audio": ["33:9", 0],
+                },
+                "class_type": "SaveAudioMP3",
+            }
+            if audio_format == "mp3"
+            else {
+                "inputs": {
+                    "filename_prefix": filename_prefix,
+                    "audio": ["33:9", 0],
+                },
+                "class_type": "SaveAudio",
+            }
+        ),
     }
 
     if reference_filename:
