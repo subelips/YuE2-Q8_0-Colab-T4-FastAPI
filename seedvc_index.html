@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0d13" />
+  <title>AI Cover VN — Demucs + Seed-VC</title>
+  <style>
+    :root {
+      --bg: #0b0d13; --surface: #141824; --surface-2: #1c2233; --border: #2a3248;
+      --text: #f3f6fc; --muted: #94a0ba; --pink: #ec4899; --purple: #7c5cff;
+      --cyan: #22d3ee; --ok: #22c55e; --err: #ef4444; --nav-h: 66px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+    body { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px); }
+    header {
+      position: sticky; top: 0; z-index: 40; background: rgba(11,13,19,.92); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border); padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+    }
+    .h-in { max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .brand { display: flex; align-items: center; gap: 8px; }
+    .ico-box { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, var(--cyan), var(--purple)); display: grid; place-items: center; font-size: 17px; }
+    .b-title { font-weight: 700; font-size: 15px; line-height: 1.15; }
+    .b-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    main { max-width: 1200px; margin: 0 auto; padding: 12px 12px 0; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+    .card-title { font-size: 14px; font-weight: 700; margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .hint { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0 0 10px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin: 11px 0 5px; }
+    select, input[type="file"] {
+      width: 100%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; padding: 11px 12px; font-size: 16px; font-family: inherit;
+    }
+    input[type="file"] { font-size: 13px; padding: 9px; }
+    input[type="file"]::file-selector-button {
+      border: 1px solid var(--border); border-radius: 8px; background: #263047; color: #fff;
+      padding: 7px 11px; margin-right: 10px; font-weight: 600; cursor: pointer;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn {
+      border: 0; border-radius: 13px; min-height: 46px; padding: 12px 15px; font-size: 15px; font-weight: 700;
+      color: #fff; background: var(--surface-2); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-primary { width: 100%; background: linear-gradient(135deg, var(--pink), var(--purple)); }
+    .btn-cyan { width: 100%; background: #0e7490; }
+    .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+    .btn-danger { background: #b91c1c; }
+    .btn-sm { min-height: 36px; padding: 7px 11px; font-size: 12px; border-radius: 10px; }
+    .pill { display: inline-block; padding: 5px 10px; border-radius: 999px; background: rgba(34,211,238,.12); border: 1px solid rgba(34,211,238,.35); color: var(--cyan); font-size: 12px; margin-top: 8px; word-break: break-word; }
+    .stem-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin-top: 10px; }
+    audio { width: 100%; height: 40px; margin: 6px 0; }
+    .bar-wrap { width: 100%; height: 11px; border-radius: 999px; background: #0d111a; border: 1px solid var(--border); overflow: hidden; margin: 8px 0; }
+    .bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--pink)); transition: width .25s; }
+    pre.logs { background: #080a0f; border: 1px solid var(--border); border-radius: 12px; padding: 11px; min-height: 200px; max-height: 45vh; overflow: auto; font-size: 11.5px; color: #b7c3da; margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .track { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+    .track-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .row-actions { display: flex; gap: 8px; margin-top: 6px; }
+    .row-actions a, .row-actions button { flex: 1; text-decoration: none; text-align: center; }
+    nav.bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+      height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+      background: rgba(14,17,26,.95); backdrop-filter: blur(16px); border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: repeat(3, 1fr);
+    }
+    .nav-btn { border: 0; background: transparent; color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .nav-btn .ico { font-size: 19px; }
+    .nav-btn.active { color: #fff; }
+    .toast {
+      position: fixed; left: 50%; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px); transform: translateX(-50%);
+      background: #1e293b; border: 1px solid var(--cyan); color: #fff; padding: 10px 14px; border-radius: 12px; font-size: 13px; display: none; z-index: 60;
+    }
+    @media (min-width: 960px) {
+      body { padding-bottom: 24px; }
+      nav.bottom-nav { display: none; }
+      main { display: grid; grid-template-columns: 1.1fr .9fr; gap: 16px; padding: 18px; align-items: start; }
+      .view { display: block !important; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="h-in">
+      <div class="brand">
+        <div class="ico-box">🎤</div>
+        <div>
+          <div class="b-title">AI Cover VN</div>
+          <div class="b-sub"><span class="dot"></span><span>Demucs + Seed-VC · Chuẩn nhịp 100%</span></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- TAB 1: QUY TRÌNH -->
+    <section id="view-work" class="view active">
+      <!-- Bước 1: Tách Beat gốc -->
+      <div class="card">
+        <div class="card-title">Bước 1 · Tách nhạc nền (Beat) & Vocal gốc</div>
+        <p class="hint">Tải lên bài hát gốc (tiếng Trung/Anh/Hàn...). Hệ thống tách ra <b>Beat sạch</b> giữ nguyên 100% nhịp và <b>Vocal gốc</b> (dùng được luôn làm mẫu giọng).</p>
+        <input id="songFile" type="file" accept="audio/*" />
+        <label for="demucsModel">Model tách nhạc</label>
+        <select id="demucsModel">
+          <option value="htdemucs" selected>htdemucs (Nhanh · Khuyên dùng T4)</option>
+          <option value="htdemucs_ft">htdemucs_ft (Sạch hơn · Chậm hơn)</option>
+        </select>
+        <button id="btnSep" class="btn btn-cyan" style="margin-top:12px;">✂ Tách Beat & Vocal gốc</button>
+
+        <div id="stemResult" style="display:none;">
+          <div class="stem-box">
+            <div class="hint" style="margin:0;">🎵 Beat sạch (no_vocals.wav) — tự động dùng để trộn ở Bước 3</div>
+            <audio id="beatPlayer" controls></audio>
+          </div>
+          <div class="stem-box">
+            <div class="hint" style="margin:0;">🗣 Vocal gốc (vocals.wav)</div>
+            <audio id="origVocalPlayer" controls></audio>
+            <button id="btnUseOrigRef" class="btn btn-outline btn-sm" style="width:100%;">↳ Dùng giọng ca sĩ gốc làm mẫu (Target Voice)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bước 2 & 3: Đổi giọng tiếng Việt + Auto-Mix -->
+      <div class="card">
+        <div class="card-title">Bước 2 · Vocal tiếng Việt → Đổi giọng & Mix</div>
+        <p class="hint">Tải lên bản vocal tiếng Việt bạn đã thu / tạo đúng theo nhịp beat ở Bước 1.</p>
+
+        <label for="viFile">Vocal tiếng Việt (source)</label>
+        <input id="viFile" type="file" accept="audio/*" />
+        <div id="viBadge" class="pill" style="display:none;"></div>
+
+        <label for="refFile">Giọng mẫu muốn đổi sang (target · 10–25s giọng sạch)</label>
+        <input id="refFile" type="file" accept="audio/*" />
+        <div id="refBadge" class="pill" style="display:none;"></div>
+
+        <div class="grid-2">
+          <div>
+            <label for="steps">Diffusion Steps</label>
+            <select id="steps">
+              <option value="20">20 (Nhanh)</option>
+              <option value="30" selected>30 (Cân bằng · Khuyên dùng)</option>
+              <option value="40">40 (Rất nét)</option>
+              <option value="50">50 (Tối đa)</option>
+            </select>
+          </div>
+          <div>
+            <label for="cfg">CFG Rate</label>
+            <select id="cfg">
+              <option value="0.0">0.0 (Nhanh gấp đôi)</option>
+              <option value="0.5">0.5 (Tự nhiên)</option>
+              <option value="0.7" selected>0.7 (Mặc định)</option>
+              <option value="1.0">1.0 (Bám giọng mạnh)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label for="shift">Chỉnh tông (Pitch Shift)</label>
+            <select id="shift">
+              <option value="-12">-12 (Hạ 1 quãng tám · Nam trầm)</option>
+              <option value="-5">-5 bán cung</option>
+              <option value="-3">-3 bán cung</option>
+              <option value="0" selected>0 (Giữ nguyên tông)</option>
+              <option value="3">+3 bán cung</option>
+              <option value="5">+5 bán cung</option>
+              <option value="12">+12 (Nâng 1 quãng tám · Nữ)</option>
+            </select>
+          </div>
+          <div>
+            <label for="fmt">Định dạng xuất</label>
+            <select id="fmt">
+              <option value="mp3" selected>MP3 (320k)</option>
+              <option value="wav">WAV</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <label for="vGain">Âm lượng Vocal</label>
+            <select id="vGain">
+              <option value="0">0 dB</option>
+              <option value="1.5" selected>+1.5 dB (Nổi bật)</option>
+              <option value="3">+3 dB</option>
+              <option value="-1.5">-1.5 dB</option>
+            </select>
+          </div>
+          <div>
+            <label for="bGain">Âm lượng Beat</label>
+            <select id="bGain">
+              <option value="0">0 dB</option>
+              <option value="-1.5" selected>-1.5 dB (Cân bằng)</option>
+              <option value="-3">-3 dB</option>
+              <option value="-5">-5 dB</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btnConvert" class="btn btn-primary" style="margin-top:14px;">▶ Đổi Giọng & Trộn Beat</button>
+      </div>
+    </section>
+
+    <div>
+      <!-- TAB 2: THƯ VIỆN -->
+      <section id="view-lib" class="view">
+        <div class="card">
+          <div class="card-title">
+            <span>🎧 Thư viện Cover</span>
+            <button id="btnRefresh" class="btn btn-outline btn-sm">Làm mới</button>
+          </div>
+          <div id="library"><p class="hint">Chưa có bản cover nào.</p></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TIẾN TRÌNH -->
+      <section id="view-log" class="view">
+        <div class="card">
+          <div class="card-title"><span>📟 Tiến trình & Log</span></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;">
+            <span id="stageLabel">Sẵn sàng</span>
+            <span id="pctText" style="color:var(--cyan);">0%</span>
+          </div>
+          <div class="bar-wrap"><div id="bar" class="bar"></div></div>
+          <pre id="logs" class="logs"></pre>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-t="view-work"><span class="ico">🎤</span><span>Cover</span></button>
+    <button class="nav-btn" data-t="view-lib"><span class="ico">🎧</span><span>Thư viện</span></button>
+    <button class="nav-btn" data-t="view-log"><span class="ico">📟</span><span>Tiến trình</span></button>
+  </nav>
+
+<script>
+const $ = id => document.getElementById(id);
+let beatPath = "", origVocalPath = "", viVocalPath = "", refVoicePath = "";
+let pollTimer = null, toastTimer = null;
+
+function toast(msg, ms = 2600) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", ms);
+}
+function isMobile() { return window.innerWidth < 960; }
+function goTab(id) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+  $(id).classList.add("active");
+  document.querySelector(`.nav-btn[data-t="${id}"]`).classList.add("active");
+  if (isMobile()) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.querySelectorAll(".nav-btn").forEach(b => b.onclick = () => goTab(b.dataset.t));
+
+async function uploadOne(file, role) {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("role", role);
+  const r = await fetch("/api/upload", { method: "POST", body: fd });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.detail || "Upload lỗi");
+  return d;
+}
+
+$("viFile").onchange = async () => {
+  const f = $("viFile").files[0]; if (!f) return;
+  try {
+    const d = await uploadOne(f, "vi");
+    viVocalPath = d.path;
+    $("viBadge").style.display = "inline-block";
+    $("viBadge").textContent = "✅ Vocal Việt: " + d.original;
+    toast("Đã tải vocal tiếng Việt!");
+  } catch (e) { toast("❌ " + e.message); }
+};
+
+$("refFile").onchange = async () => {
+  const f = $("refFile").files[0]; if (!f) return;
+  try {
+    const d = await uploadOne(f, "ref");
+    refVoicePath = d.path;
+    $("refBadge").style.display = "inline-block";
+    $("refBadge").textContent = "✅ Giọng mẫu: " + d.original;
+    toast("Đã tải giọng mẫu!");
+  } catch (e) { toast("❌ " + e.message); }
+};
+
+$("btnUseOrigRef").onclick = () => {
+  if (!origVocalPath) return;
+  refVoicePath = origVocalPath;
+  $("refBadge").style.display = "inline-block";
+  $("refBadge").textContent = "✅ Giọng mẫu: Vocal gốc vừa tách";
+  toast("Đã chọn giọng ca sĩ gốc!");
+};
+
+function startPoll(jobId, onDone) {
+  if (pollTimer) clearInterval(pollTimer);
+  if (isMobile()) goTab("view-log");
+  pollTimer = setInterval(async () => {
+    try {
+      const jd = await (await fetch(`/api/job/${jobId}`)).json();
+      $("stageLabel").textContent = jd.stage || jd.status;
+      $("bar").style.width = (jd.progress || 0) + "%";
+      $("pctText").textContent = (jd.progress || 0) + "%";
+      $("logs").textContent = (jd.logs || []).join("\n");
+      $("logs").scrollTop = $("logs").scrollHeight;
+      if (jd.status === "done") {
+        clearInterval(pollTimer);
+        onDone(jd);
+      } else if (jd.status === "error") {
+        clearInterval(pollTimer);
+        $("btnSep").disabled = false; $("btnConvert").disabled = false;
+        toast("❌ " + (jd.error || "Có lỗi xảy ra"), 4000);
+      }
+    } catch (e) {
+      clearInterval(pollTimer);
+      $("btnSep").disabled = false; $("btnConvert").disabled = false;
+    }
+  }, 1500);
+}
+
+$("btnSep").onclick = async () => {
+  const f = $("songFile").files[0];
+  if (!f) { toast("Hãy chọn file bài hát gốc trước!"); return; }
+  $("btnSep").disabled = true;
+  try {
+    toast("Đang tải nhạc gốc lên...");
+    const up = await uploadOne(f, "song");
+    const fd = new FormData();
+    fd.append("song_path", up.path);
+    fd.append("model_name", $("demucsModel").value);
+    const d = await (await fetch("/api/separate", { method: "POST", body: fd })).json();
+    startPoll(d.job_id, (jd) => {
+      $("btnSep").disabled = false;
+      beatPath = jd.result.beat_path;
+      origVocalPath = jd.result.vocals_path;
+      $("beatPlayer").src = jd.result.beat_url;
+      $("origVocalPlayer").src = jd.result.vocals_url;
+      $("stemResult").style.display = "block";
+      toast("✅ Đã tách xong Beat & Vocal gốc!");
+      if (isMobile()) goTab("view-work");
+    });
+  } catch (e) {
+    $("btnSep").disabled = false;
+    toast("❌ " + e.message, 3500);
+  }
+};
+
+$("btnConvert").onclick = async () => {
+  if (!viVocalPath) { toast("Hãy tải Vocal tiếng Việt ở Bước 2!"); return; }
+  if (!refVoicePath) { toast("Hãy tải Giọng mẫu hoặc bấm Dùng giọng gốc!"); return; }
+  $("btnConvert").disabled = true;
+  const fd = new FormData();
+  fd.append("vi_vocal_path", viVocalPath);
+  fd.append("ref_voice_path", refVoicePath);
+  fd.append("beat_path", beatPath);
+  fd.append("diffusion_steps", $("steps").value);
+  fd.append("cfg_rate", $("cfg").value);
+  fd.append("semi_tone_shift", $("shift").value);
+  fd.append("vocal_gain_db", $("vGain").value);
+  fd.append("beat_gain_db", $("bGain").value);
+  fd.append("audio_format", $("fmt").value);
+  try {
+    const r = await fetch("/api/convert", { method: "POST", body: fd });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Lỗi");
+    startPoll(d.job_id, async (jd) => {
+      $("btnConvert").disabled = false;
+      await loadLibrary();
+      toast(`🎉 Đã tạo xong trong ${jd.elapsed}s!`, 3500);
+      if (isMobile()) goTab("view-lib");
+    });
+  } catch (e) {
+    $("btnConvert").disabled = false;
+    toast("❌ " + e.message, 3500);
+  }
+};
+
+async function loadLibrary() {
+  const d = await (await fetch("/api/library")).json();
+  const box = $("library");
+  const items = d.items || [];
+  if (!items.length) { box.innerHTML = '<p class="hint">Chưa có bản cover nào.</p>'; return; }
+  box.innerHTML = "";
+  items.forEach(it => {
+    const div = document.createElement("div");
+    div.className = "track";
+    div.innerHTML = `
+      <div class="track-meta"><span><b>${it.created_at}</b></span><span>${it.elapsed}s · shift ${it.shift}</span></div>
+      <div class="hint" style="margin:0;">${it.has_beat ? "🎵 Bản full (Vocal + Beat)" : "🗣 Chỉ Vocal đã đổi giọng"}</div>
+      <audio controls preload="none" src="${it.url}"></audio>
+      <div class="row-actions">
+        <a class="btn btn-cyan btn-sm" href="${it.url}" download>⬇ Tải Cover</a>
+        <a class="btn btn-outline btn-sm" href="${it.vocal_url}" download>Vocal rời</a>
+        <button class="btn btn-danger btn-sm" style="flex:0 0 auto;min-width:44px;" data-del="${it.id}">🗑</button>
+      </div>`;
+    div.querySelector("[data-del]").onclick = async () => {
+      await fetch(`/api/library/${it.id}`, { method: "DELETE" }); loadLibrary();
+    };
+    box.appendChild(div);
+  });
+}
+
+$("btnRefresh").onclick = loadLibrary;
+loadLibrary();
+</script>
+</body>
+</html>
