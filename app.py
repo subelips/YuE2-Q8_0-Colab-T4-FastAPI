@@ -197,44 +197,78 @@ async def run_comfy_job(job_id: str, workflow: Dict[str, Any], meta: Dict[str, A
 
         job["logs"].append(f"[{time.strftime('%H:%M:%S')}] Đã gửi task {prompt_id} (seed={meta['seed']})")
 
-        async with websockets.connect(f"{COMFY_WS}?clientId={client_id}", max_size=None) as ws:
+        ws_closed_early = False
+        try:
+            async with websockets.connect(
+                f"{COMFY_WS}?clientId={client_id}",
+                max_size=None,
+                ping_interval=None,
+                ping_timeout=None,
+                close_timeout=10,
+            ) as ws:
+                while True:
+                    raw = await ws.recv()
+                    if not isinstance(raw, str):
+                        continue
+                    ev = json.loads(raw)
+                    etype = ev.get("type")
+                    edata = ev.get("data", {})
+
+                    if etype == "execution_error" and edata.get("prompt_id") == prompt_id:
+                        msg = edata.get("exception_message", "Unknown ComfyUI error")
+                        job["status"] = "error"
+                        job["error"] = msg
+                        job["logs"].append(f"❌ Lỗi tại node {edata.get('node_id')}: {msg}")
+                        return
+
+                    if etype == "progress" and edata.get("prompt_id") == prompt_id:
+                        val = edata.get("value", 0)
+                        mx = max(1, edata.get("max", 1))
+                        job["step_progress"] = f"{val}/{mx}"
+                        job["progress"] = round(val / mx * 100)
+
+                    if etype == "executing" and edata.get("prompt_id") == prompt_id:
+                        node_id = edata.get("node")
+                        if node_id is None:
+                            break
+                        label = NODE_LABELS.get(str(node_id), f"Node {node_id}")
+                        job["stage"] = label
+                        job["logs"].append(f"▶️ [{time.strftime('%H:%M:%S')}] {label}")
+
+                        # Giai phong SheetSage2 khoi RAM/VRAM ngay sau khi trich xuat xong ABC
+                        if str(node_id) == "33:44":
+                            try:
+                                async with httpx.AsyncClient(timeout=15.0) as c2:
+                                    await c2.post(f"{COMFY_URL}/free", json={"unload_models": True, "free_memory": True})
+                                job["logs"].append("🧹 Đã giải phóng bộ nhớ SheetSage2")
+                            except Exception:
+                                pass
+        except websockets.ConnectionClosed as ws_err:
+            ws_closed_early = True
+            job["logs"].append(f"⚠️ WebSocket ngắt kết nối ({ws_err}); đang kiểm tra ComfyUI...")
+
+        if ws_closed_early:
+            # Fallback: neu ComfyUI van song, poll /history cho den khi xong
+            alive_checks = 0
             while True:
-                raw = await ws.recv()
-                if not isinstance(raw, str):
-                    continue
-                ev = json.loads(raw)
-                etype = ev.get("type")
-                edata = ev.get("data", {})
-
-                if etype == "execution_error" and edata.get("prompt_id") == prompt_id:
-                    msg = edata.get("exception_message", "Unknown ComfyUI error")
-                    job["status"] = "error"
-                    job["error"] = msg
-                    job["logs"].append(f"❌ Lỗi tại node {edata.get('node_id')}: {msg}")
-                    return
-
-                if etype == "progress" and edata.get("prompt_id") == prompt_id:
-                    val = edata.get("value", 0)
-                    mx = max(1, edata.get("max", 1))
-                    job["step_progress"] = f"{val}/{mx}"
-                    job["progress"] = round(val / mx * 100)
-
-                if etype == "executing" and edata.get("prompt_id") == prompt_id:
-                    node_id = edata.get("node")
-                    if node_id is None:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    try:
+                        await client.get(f"{COMFY_URL}/system_stats")
+                    except Exception:
+                        job["status"] = "error"
+                        job["error"] = "ComfyUI đã dừng đột ngột (thường do hết RAM/VRAM trên T4). Hãy giảm max_duration xuống 90–120s hoặc steps 12–16 rồi chạy lại."
+                        job["logs"].append(f"❌ {job['error']}")
+                        return
+                    hcheck = await client.get(f"{COMFY_URL}/history/{prompt_id}")
+                    if prompt_id in hcheck.json():
                         break
-                    label = NODE_LABELS.get(str(node_id), f"Node {node_id}")
-                    job["stage"] = label
-                    job["logs"].append(f"▶️ [{time.strftime('%H:%M:%S')}] {label}")
-
-                    # Giai phong SheetSage2 khoi RAM/VRAM ngay sau khi trich xuat xong ABC
-                    if str(node_id) == "33:44":
-                        try:
-                            async with httpx.AsyncClient(timeout=15.0) as c2:
-                                await c2.post(f"{COMFY_URL}/free", json={"unload_models": True, "free_memory": True})
-                            job["logs"].append("🧹 Đã giải phóng bộ nhớ SheetSage2")
-                        except Exception:
-                            pass
+                alive_checks += 1
+                if alive_checks > 360:  # ~18 phut
+                    job["status"] = "error"
+                    job["error"] = "Quá thời gian chờ ComfyUI hoàn tất."
+                    job["logs"].append(f"❌ {job['error']}")
+                    return
+                await asyncio.sleep(3)
 
         # Lay thong tin file output + ABC score tu /history/{prompt_id}
         async with httpx.AsyncClient(timeout=30.0) as client:
