@@ -577,18 +577,39 @@
             </div>
             <div>
               <label for="steps">Steps (KSampler)</label>
-              <input id="steps" type="number" value="20" min="8" max="60" inputmode="numeric" />
+              <select id="steps">
+                <option value="8">8 (Rất nhanh)</option>
+                <option value="12">12 (Nhanh · T4)</option>
+                <option value="16" selected>16 (Cân bằng · Khuyên dùng)</option>
+                <option value="20">20 (Chất lượng cao)</option>
+                <option value="24">24 (Chi tiết · Chậm)</option>
+                <option value="32">32 (Tối đa · Dễ OOM)</option>
+              </select>
             </div>
           </div>
 
           <div class="grid-2">
             <div>
               <label for="cfg_scale">CFG Scale</label>
-              <input id="cfg_scale" type="number" step="0.1" value="1.0" inputmode="decimal" />
+              <select id="cfg_scale">
+                <option value="1.0" selected>1.0 (Tự nhiên · Mặc định)</option>
+                <option value="1.2">1.2 (Bám sát hơn)</option>
+                <option value="1.5">1.5 (Rõ phong cách)</option>
+                <option value="2.0">2.0 (Mạnh)</option>
+                <option value="2.5">2.5 (Rất mạnh)</option>
+                <option value="3.0">3.0 (Tối đa)</option>
+              </select>
             </div>
             <div>
               <label for="temperature">Temperature</label>
-              <input id="temperature" type="number" step="0.05" value="1.0" inputmode="decimal" />
+              <select id="temperature">
+                <option value="0.7">0.7 (Ổn định)</option>
+                <option value="0.8">0.8 (An toàn)</option>
+                <option value="0.9">0.9 (Mượt mà)</option>
+                <option value="1.0" selected>1.0 (Cân bằng · Mặc định)</option>
+                <option value="1.1">1.1 (Sáng tạo hơn)</option>
+                <option value="1.2">1.2 (Biến tấu cao)</option>
+              </select>
             </div>
           </div>
 
