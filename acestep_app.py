@@ -183,9 +183,10 @@ async def generate(
     lyrics: str = Form(...),
     vocal_language: str = Form("vi"),
     task_type: str = Form("text2music"),
-    audio_duration: int = Form(90),
+    audio_duration: int = Form(-1),
     inference_steps: int = Form(8),
-    audio_cover_strength: float = Form(0.8),
+    audio_cover_strength: float = Form(1.0),
+    cover_noise_strength: float = Form(0.25),
     bpm: str = Form(""),
     audio_format: str = Form("mp3"),
     batch_size: int = Form(1),
@@ -198,6 +199,7 @@ async def generate(
     use_random = seed is None or int(seed) < 0
     active_seed = random.randint(1, 2**31 - 1) if use_random else int(seed)
     eff_task = task_type if (task_type == "cover" and src_audio_path.strip() and Path(src_audio_path).exists()) else "text2music"
+    eff_duration = float(audio_duration) if (audio_duration is not None and int(audio_duration) > 0) else -1.0
 
     body: Dict[str, Any] = {
         "prompt": prompt.strip(),
@@ -207,13 +209,14 @@ async def generate(
         "thinking": False,
         "use_cot_caption": False,
         "use_cot_language": False,
-        "audio_duration": float(audio_duration),
+        "audio_duration": eff_duration,
         "inference_steps": int(inference_steps),
         "audio_format": audio_format.strip().lower(),
         "batch_size": max(1, min(4, int(batch_size))),
         "use_random_seed": use_random,
         "seed": active_seed,
         "audio_cover_strength": float(audio_cover_strength),
+        "cover_noise_strength": float(cover_noise_strength),
     }
     if bpm.strip().isdigit():
         body["bpm"] = int(bpm.strip())

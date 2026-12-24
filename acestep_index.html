@@ -168,10 +168,11 @@ Ký ức này vẫn mãi trong lành</textarea>
 
         <div class="grid-2">
           <div>
-            <label for="dur">Thời lượng (giây)</label>
+            <label for="dur">Thời lượng</label>
             <select id="dur">
-              <option value="60">60s (Nhanh)</option>
-              <option value="90" selected>90s (Khuyên dùng)</option>
+              <option value="-1" selected>Theo nhạc gốc (Auto)</option>
+              <option value="60">60s</option>
+              <option value="90">90s</option>
               <option value="120">120s (2 phút)</option>
               <option value="150">150s (2.5 phút)</option>
               <option value="180">180s (3 phút)</option>
@@ -194,13 +195,26 @@ Ký ức này vẫn mãi trong lành</textarea>
           <div>
             <label for="coverStr">Cover Strength</label>
             <select id="coverStr">
-              <option value="0.2">0.2 (Đổi style mạnh)</option>
-              <option value="0.4">0.4 (Nhẹ)</option>
-              <option value="0.6">0.6 (Cân bằng)</option>
-              <option value="0.8" selected>0.8 (Bám nhạc gốc)</option>
-              <option value="1.0">1.0 (Rất sát gốc)</option>
+              <option value="0.4">0.4 (Đổi style mạnh)</option>
+              <option value="0.6">0.6 (Nhẹ)</option>
+              <option value="0.8">0.8 (Cân bằng)</option>
+              <option value="1.0" selected>1.0 (Bám tối đa)</option>
             </select>
           </div>
+          <div>
+            <label for="coverNoise">Bám giai điệu (Noise)</label>
+            <select id="coverNoise">
+              <option value="0.0">0.0 (Không bám)</option>
+              <option value="0.15">0.15 (Nhẹ · Đổi lời mượt)</option>
+              <option value="0.25" selected>0.25 (Khuyên dùng)</option>
+              <option value="0.4">0.40 (Bám khá sát)</option>
+              <option value="0.6">0.60 (Bám rất sát)</option>
+              <option value="0.8">0.80 (Gần như gốc)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
           <div>
             <label for="bpm">BPM</label>
             <select id="bpm">
@@ -213,9 +227,6 @@ Ký ức này vẫn mãi trong lành</textarea>
               <option value="130">130</option>
             </select>
           </div>
-        </div>
-
-        <div class="grid-2">
           <div>
             <label for="fmt">Định dạng</label>
             <select id="fmt">
@@ -224,13 +235,14 @@ Ký ức này vẫn mãi trong lành</textarea>
               <option value="wav">WAV</option>
             </select>
           </div>
-          <div>
-            <label for="batch">Số bản (Batch)</label>
-            <select id="batch">
-              <option value="1" selected>1 bản</option>
-              <option value="2">2 bản</option>
-            </select>
-          </div>
+        </div>
+
+        <div>
+          <label for="batch">Số bản (Batch)</label>
+          <select id="batch">
+            <option value="1" selected>1 bản</option>
+            <option value="2">2 bản</option>
+          </select>
         </div>
 
         <button id="btnGen" class="btn btn-primary" style="margin-top:12px;">▶ Tạo Bài Hát (ACE-Step 1.5)</button>
@@ -339,6 +351,7 @@ $("btnGen").onclick = async () => {
   fd.append("audio_duration", $("dur").value);
   fd.append("inference_steps", $("steps").value);
   fd.append("audio_cover_strength", $("coverStr").value);
+  fd.append("cover_noise_strength", $("coverNoise").value);
   fd.append("bpm", $("bpm").value);
   fd.append("audio_format", $("fmt").value);
   fd.append("batch_size", $("batch").value);
